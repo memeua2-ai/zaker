@@ -1,0 +1,20 @@
+{
+ "name": "ذاكِر",
+ "short_name": "ذاكِر",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#140F1C",
+ "theme_color": "#140F1C",
+ "lang": "ar",
+ "dir": "rtl",
+ "icons": [
+  {
+   "src": "icon.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any maskable"
+  }
+ ]
+}
