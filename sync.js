@@ -7,8 +7,13 @@
 
 const Sync = (() => {
   const ME = PROFILE.who, OTHER = ME === 'him' ? 'her' : 'him';
-  const DEF = { code: '', server: 'https://ntfy.sh', lastId: '', outbox: [], events: [], seen: {}, hide: false, lastSnapAt: 0 };
+  const DEF = { code: '', server: (window.ZAKER_RELAY || 'https://ntfy.sh').replace(/\/+$/, ''), lastId: '', outbox: [], events: [], seen: {}, hide: false, lastSnapAt: 0 };
   S.link = Object.assign({}, DEF, S.link || {});
+  // سيرفر الربط: Firebase لو متظبط، وإلا ntfy
+  const RELAY = (window.ZAKER_RELAY || '').replace(/\/+$/, '');
+  if (RELAY && S.link.server !== RELAY && !S.link.kind) { S.link.server = RELAY; S.link.lastId = ''; }
+  if (!S.link.mine) S.link.mine = [];
+  const isFb = () => (S.link.kind ? S.link.kind === 'fb' : /firebaseio\.com|firebasedatabase\.app/.test(S.link.server));
   S.partner = S.partner || null;
   S.partnerNotes = S.partnerNotes || null;
   S.notes = S.notes || null;
@@ -95,49 +100,89 @@ const Sync = (() => {
           m.data = { ...m.data, ev: m.data.ev.slice(-5) }; delete m.data.notes;
           body = await seal({ v: 1, from: ME, id: m.id, t: m.t, type: m.type, data: m.data });
         }
-        const res = await fetch(`${S.link.server}/${topic}`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } });
-        if (res.status === 429) { backoff = Math.min(300000, (backoff || 15000) * 2); throw new Error('rate'); }
-        if (!res.ok) throw new Error('http ' + res.status);
-        backoff = 0;
+        const res = isFb()
+          ? await fetch(`${S.link.server}/zaker/${topic}.json`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
+          : await fetch(`${S.link.server}/${topic}`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } });
+        if (res.status === 429) { backoff = Math.min(300000, (backoff || 15000) * 2); S.link.err = 'السيرفر رافض الإرسال دلوقتي (زحمة 429)'; throw new Error('rate'); }
+        if (!res.ok) { S.link.err = `السيرفر رافض الإرسال (كود ${res.status})`; throw new Error('http ' + res.status); }
+        if (isFb()) { try { const j = await res.json(); if (j && j.name) S.link.mine.push({ k: j.name, t: Date.now() }); } catch {} }
+        backoff = 0; if (S.link.err) { S.link.err = ''; emit(); }
         S.link.outbox.shift(); save();
       }
     } catch (e) {
+      if (!S.link.err && navigator.onLine) S.link.err = 'مش قادر يوصل للسيرفر.. هيحاول تاني';
+      emit();
       clearTimeout(retryT);
       retryT = setTimeout(flush, backoff || 20000);
     } finally { flushing = false; }
   }
 
   /* ---------- الاستقبال ---------- */
+  async function incoming(id, text) {
+    if (id) S.link.lastId = id;
+    const msg = await open(text);
+    if (!msg || msg.from === ME) { save(); return; }
+    handle(msg);
+  }
   function connect() {
     if (!key) return;
     if (es) { es.close(); es = null; }
     if (!navigator.onLine) { setState('offline'); return; }
     setState('connecting');
-    const since = S.link.lastId || '12h';
-    try { es = new EventSource(`${S.link.server}/${topic}/sse?since=${encodeURIComponent(since)}`); } catch { setState('offline'); return; }
-    es.onopen = () => { setState('online'); flush(); };
-    es.onmessage = async (ev) => {
-      let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.event && m.event !== 'message') return;
-      if (m.id) S.link.lastId = m.id;
-      const msg = await open(m.message);
-      if (!msg || msg.from === ME) { save(); return; }
-      handle(msg);
-    };
+    if (isFb()) {
+      const q = S.link.lastId ? `orderBy=${encodeURIComponent('"$key"')}&startAt=${encodeURIComponent(JSON.stringify(S.link.lastId))}` : `orderBy=${encodeURIComponent('"$key"')}&limitToLast=200`;
+      try { es = new EventSource(`${S.link.server}/zaker/${topic}.json?${q}`); } catch { setState('offline'); return; }
+      es.onopen = () => { setState('online'); flush(); };
+      const onData = async (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        if (!m) return;
+        if (m.path === '/') {
+          const all = m.data && typeof m.data === 'object' ? m.data : {};
+          for (const k of Object.keys(all).sort()) { if (k !== S.link.lastId && typeof all[k] === 'string') await incoming(k, all[k]); }
+        } else {
+          const k = m.path.replace(/^\//, '').split('/')[0];
+          if (k && k !== S.link.lastId && typeof m.data === 'string') await incoming(k, m.data);
+        }
+      };
+      es.addEventListener('put', onData);
+      es.addEventListener('patch', onData);
+      es.addEventListener('cancel', () => { S.link.err = 'قاعدة البيانات رافضة القراية.. اتأكد من الـ Rules'; emit(); });
+    } else {
+      const since = S.link.lastId || '12h';
+      try { es = new EventSource(`${S.link.server}/${topic}/sse?since=${encodeURIComponent(since)}`); } catch { setState('offline'); return; }
+      es.onopen = () => { setState('online'); flush(); };
+      es.onmessage = async (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.event && m.event !== 'message') return;
+        await incoming(m.id, m.message);
+      };
+    }
     es.onerror = () => {
       setState(navigator.onLine ? 'connecting' : 'offline');
       if (es && es.readyState === 2) { es = null; clearTimeout(retryT); retryT = setTimeout(connect, 15000); }
     };
   }
+  // نمسح رسايلي القديمة من Firebase (أكتر من ١٠ أيام)
+  async function prune() {
+    if (!isFb() || !key || !navigator.onLine) return;
+    const cut = Date.now() - 10 * 86400000;
+    const old = S.link.mine.filter((m) => m.t < cut);
+    for (const m of old.slice(0, 40)) {
+      try { const r = await fetch(`${S.link.server}/zaker/${topic}/${m.k}.json`, { method: 'DELETE' }); if (r.ok) S.link.mine = S.link.mine.filter((x) => x !== m); } catch { break; }
+    }
+    if (S.link.mine.length > 3000) S.link.mine = S.link.mine.slice(-3000);
+    save();
+  }
   function handle(msg) {
     if (msg.type === 'snap') {
       const prev = S.partner;
+      if (prev && prev.at > msg.t) { (msg.data.ev || []).forEach((e) => onEvent(e, true)); save(); return; }
       S.partner = { ...msg.data, at: msg.t };
       if (msg.data.notes) S.partnerNotes = msg.data.notes;
       if (msg.data.bet && msg.data.bet.t > (S.bet.t || 0)) S.bet = msg.data.bet;
       if (msg.data.goal && msg.data.goal.t > (S.raceGoal.t || 0)) S.raceGoal = msg.data.goal;
       (msg.data.ev || []).forEach((e) => onEvent(e, true));
-      if (!prev) Together.toastPartner(`اتربطتوا! ${PROFILE.partner} ظاهر عندك دلوقتي`);
+      if (!prev) Together.toastPartner(`اتربطتوا! ${msg.data.name || PROFILE.partner || ''} ظاهر عندك دلوقتي`);
     }
     if (msg.type === 'ev') onEvent(msg.data, false);
     if (msg.type === 'notes') S.partnerNotes = msg.data;
@@ -176,6 +221,7 @@ const Sync = (() => {
     await derive(S.link.code);
     connect();
     sendSnapshot(true);
+    setTimeout(prune, 30000);
     hbT = setInterval(() => { if (Date.now() - S.link.lastSnapAt > 8 * 60000) sendSnapshot(false); }, 60000);
     // مرة في اليوم نبعت الرسايل كاملة تاني للاحتياط
     if ((S.link.notesDay || '') !== dayKey()) { S.link.notesDay = dayKey(); notesChanged(); }
@@ -194,6 +240,6 @@ const Sync = (() => {
   let lastRun = null;
   setInterval(() => { if (key && T.running !== lastRun) { lastRun = T.running; sendSnapshot(false); } }, 3000);
 
-  return { start, setup, unlink, newCode, event, dirty, notesChanged, sendSnapshot, on: (f) => listeners.push(f), get state() { return state; }, get pending() { return S.link.outbox.length; }, ME, OTHER, norm };
+  return { get err() { return S.link.err || ''; }, start, setup, unlink, newCode, event, dirty, notesChanged, sendSnapshot, on: (f) => listeners.push(f), get state() { return state; }, get pending() { return S.link.outbox.length; }, ME, OTHER, norm };
 })();
 window.Sync = Sync;

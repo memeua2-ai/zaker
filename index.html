@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data: https://ntfy.sh">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data: https://ntfy.sh https://*.firebaseio.com https://*.firebasedatabase.app">
 <title>ذاكِر</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="manifest" href="manifest.webmanifest">
@@ -302,6 +302,7 @@
 
 <script src="profile.js"></script>
 <script src="pwa.js"></script>
+<script src="relay.js"></script>
 <script src="characters.js"></script>
 <script src="vendor/tess/tesseract.min.js"></script>
 <script src="app.js"></script>

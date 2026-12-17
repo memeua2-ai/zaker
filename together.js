@@ -172,7 +172,7 @@ const Together = (() => {
     const pending = Object.values(S.challenges).filter((c) => c.by === OTHER && c.scores[ME] == null).sort((a, b) => b.t - a.t);
     const hist = Object.values(S.challenges).filter((c) => winner(c)).sort((a, b) => b.t - a.t).slice(0, 5);
     root.innerHTML = `
-      <div class="t-top"><span class="chip" style="color:${sc}">${st}${Sync.pending ? ` • ${arNum(Sync.pending)} مستنيين النت` : ''}</span></div>
+      <div class="t-top"><span class="chip" style="color:${Sync.err ? '#F87171' : sc}">${Sync.err ? esc(Sync.err) : st}${Sync.pending ? ` • ${arNum(Sync.pending)} مستنيين يتبعتوا` : ''}</span></div>
       <section class="card t-vs">
         <div class="t-p">${CHAR_SVGS[ME]}<b class="me">${esc(S.name || PROFILE.name)}</b><span class="muted">${T.running && T.phase === 'focus' ? 'بتذاكر دلوقتي' : ''}</span></div>
         <div class="t-mid"><div class="t-vs-t">VS</div><div class="muted">تحديات الأسبوع</div><div class="t-score"><span class="me">${arNum(w[ME])}</span> – <span class="them">${arNum(w[OTHER])}</span></div></div>
